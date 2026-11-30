@@ -1,0 +1,73 @@
+From c20a1112ebefc6f4a6f352a8ac14fe45c64948b5 Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 18:26:51 +0000
+Subject: [PATCH 4/6] MIPS: SET_HARDFLOAT for the FPU context code
+
+binutils 2.25 and later reject FPU instructions under -msoft-float unless
+the code says .set hardfloat, as upstream's 842dfc11ea9a does.
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ arch/mips/Makefile            | 1 +
+ arch/mips/include/asm/asm.h   | 7 +++++++
+ arch/mips/kernel/r4k_fpu.S    | 2 ++
+ arch/mips/kernel/r4k_switch.S | 2 ++
+ 4 files changed, 12 insertions(+)
+
+diff --git a/arch/mips/Makefile b/arch/mips/Makefile
+index 74fc3d8e..7adfdd0e 100644
+--- a/arch/mips/Makefile
++++ b/arch/mips/Makefile
+@@ -61,6 +61,7 @@ ifdef CONFIG_FUNCTION_GRAPH_TRACER
+   endif
+ endif
+ cflags-y += $(call cc-option, -mno-check-zero-division)
++cflags-y += $(call as-instr,.set hardfloat,-DGAS_HAS_SET_HARDFLOAT)
+ 
+ ifdef CONFIG_32BIT
+ ld-emul			= $(32bit-emul)
+diff --git a/arch/mips/include/asm/asm.h b/arch/mips/include/asm/asm.h
+index 608cfcfb..7994279e 100644
+--- a/arch/mips/include/asm/asm.h
++++ b/arch/mips/include/asm/asm.h
+@@ -406,4 +406,11 @@ symbol		=	value
+ #define R10KCBARRIER(addr)
+ #endif
+ 
++/* Assemblers that reject FPU instructions under -msoft-float know this */
++#ifdef GAS_HAS_SET_HARDFLOAT
++#define SET_HARDFLOAT .set hardfloat
++#else
++#define SET_HARDFLOAT
++#endif
++
+ #endif /* __ASM_ASM_H */
+diff --git a/arch/mips/kernel/r4k_fpu.S b/arch/mips/kernel/r4k_fpu.S
+index 55ffe149..76f681df 100644
+--- a/arch/mips/kernel/r4k_fpu.S
++++ b/arch/mips/kernel/r4k_fpu.S
+@@ -19,6 +19,8 @@
+ #include <asm/asm-offsets.h>
+ #include <asm/regdef.h>
+ 
++	SET_HARDFLOAT
++
+ 	.macro	EX insn, reg, src
+ 	.set	push
+ 	.set	nomacro
+diff --git a/arch/mips/kernel/r4k_switch.S b/arch/mips/kernel/r4k_switch.S
+index 9414f935..cb24b467 100644
+--- a/arch/mips/kernel/r4k_switch.S
++++ b/arch/mips/kernel/r4k_switch.S
+@@ -18,6 +18,8 @@
+ #include <asm/page.h>
+ #include <asm/pgtable-bits.h>
+ #include <asm/regdef.h>
++
++	SET_HARDFLOAT
+ #include <asm/stackframe.h>
+ #include <asm/thread_info.h>
+ 
+-- 
+2.43.0
+

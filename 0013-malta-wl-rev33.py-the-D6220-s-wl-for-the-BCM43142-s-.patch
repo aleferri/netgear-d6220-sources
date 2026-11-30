@@ -1,0 +1,188 @@
+From f92562ae5c18496450db8300626158e29e70f279 Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 21:30:59 +0000
+Subject: [PATCH] malta: wl-rev33.py, the D6220's wl for the BCM43142's D11 rev
+ 33
+
+The 7.14.89.14 build rejects D11 core revisions 32-39 and holds only
+placeholders for rev 33's microcode and initvals. The script lets the
+revision through and gives the rev 24 LCN-PHY branch of the microcode,
+initvals and bsinitvals selection to rev 33 / LCN40-PHY, with the data
+taken from HP's Windows driver 7.35.351.0 (bcmwl63.sys), whose own
+selection names them:
+
+- 7 instructions: the revision mask and the core rev and PHY type of the
+  three selections
+- 4 relocations: the branch's microcode becomes d11ucode24_mimo's room
+- d11ucode24_mimo, d11lcn0initvals24, d11lcn0bsinitvals24 overwritten
+
+Every original word, relocation and the Windows driver's selection code
+are checked first. Needs pefile.
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ malta/wl-rev33.py | 152 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 152 insertions(+)
+ create mode 100755 malta/wl-rev33.py
+
+diff --git a/malta/wl-rev33.py b/malta/wl-rev33.py
+new file mode 100755
+index 00000000..6d65e094
+--- /dev/null
++++ b/malta/wl-rev33.py
+@@ -0,0 +1,152 @@
++#!/usr/bin/env python3
++"""The D6220's wl.ko (7.14.89.14) for the BCM43142's D11 core rev 33.
++
++The build accepts no D11 core revision between 32 and 39, and its rev 33
++microcode and initvals are 1- and 8-byte placeholders. This takes the rev 33
++LCN40 microcode, initvals and bsinitvals from HP's Windows driver 7.35.351.0
++(bcmwl63.sys, SoftPaq sp78044), whose selection code names them, and gives
++them to the rev 24 LCN-PHY branch of the three places wl picks them in:
++
++  wlc_bmac_attach     the mask of the revisions from 32 up takes 33
++  wlc_ucode_download  rev 24 / LCN-PHY becomes rev 33 / LCN40-PHY, and the
++                      branch loads d11ucode24_mimo, which holds the 37247
++                      bytes d11ucode24_lcn does not have room for
++  wlc_bmac_init       rev 24 / LCN-PHY becomes rev 33 / LCN40-PHY, with
++                      d11lcn0initvals24 holding rev 33's initvals
++  wlc_bmac_bsinit     the same, d11lcn0bsinitvals24 holding its bsinitvals
++
++Every word and relocation is checked against its original before it is
++changed; the vermagic is left as it is (malta/wl-ko.sh).
++
++  malta/wl-rev33.py WL_KO BCMWL63_SYS OUT_KO
++"""
++import struct
++import sys
++
++# .text offsets of the instructions: (offset, original, new)
++TEXT = [
++    (0x1fd0e4, 0x24630500, 0x24630502),  # addiu v1, v1, 0x500 -> 0x502
++    (0x1f15ac, 0x24030018, 0x24030021),  # ucode: core rev 24 -> 33
++    (0x1f1758, 0x24030008, 0x2403000a),  # ucode: LCN -> LCN40
++    (0x1ffa94, 0x24030018, 0x24030021),  # initvals: core rev 24 -> 33
++    (0x200d08, 0x24040008, 0x2404000a),  # initvals: LCN -> LCN40
++    (0x1f751c, 0x24030018, 0x24030021),  # bsinitvals: core rev 24 -> 33
++    (0x1f7900, 0x24040008, 0x2404000a),  # bsinitvals: LCN -> LCN40
++]
++
++# The rev 24 LCN branch of wlc_ucode_download: its relocations' symbols
++RETARGET = {"d11ucode24_lcnsz": "d11ucode24_mimosz",
++            "d11ucode24_lcn": "d11ucode24_mimo"}
++RETARGET_RANGE = (0x1f1800, 0x1f1830)
++
++# bcmwl63.sys 7.35.351.0: what its rev 33 / LCN40 selection loads
++WIN_UCODE = (0x7aea88, 0x917f)
++WIN_INITVALS = 0x7b8ce8
++WIN_BSINITVALS = 0x7c6e00
++WIN_CHECKS = [
++    # cmp ecx, 0x21; ...; cmp word [eax+0x1c], 0xa; ...; push 0x917f; mov edx, 0x7aea88
++    (0x53bb4e, bytes.fromhex("83f921")),
++    (0x53bb64, b"\x68" + struct.pack("<I", 0x917f) + b"\xba" + struct.pack("<I", 0x7aea88)),
++    # cmp ecx, 0x21 ... mov edx, 0x7b8ce8 (initvals), mov edx, 0x7c6e00 (bsinitvals)
++    (0x53a220, bytes.fromhex("83f921")),
++    (0x532cf0, bytes.fromhex("83f921")),
++]
++
++
++class Elf32BE:
++    def __init__(self, data):
++        self.d = bytearray(data)
++        if self.d[:4] != b"\x7fELF" or self.d[4] != 1 or self.d[5] != 2:
++            sys.exit("not a 32-bit big-endian ELF")
++        shoff, = struct.unpack_from(">I", self.d, 0x20)
++        shentsize, shnum, shstrndx = struct.unpack_from(">HHH", self.d, 0x2e)
++        self.sh = []
++        for i in range(shnum):
++            name, typ, _, _, off, size, link, info, _, entsize = struct.unpack_from(
++                ">10I", self.d, shoff + i * shentsize)
++            self.sh.append(dict(name=name, type=typ, off=off, size=size,
++                                link=link, info=info, entsize=entsize))
++        strtab = self.sh[shstrndx]["off"]
++        for s in self.sh:
++            s["name"] = self.cstr(strtab + s["name"])
++        self.symtab = next(s for s in self.sh if s["type"] == 2)
++        self.syms = {}
++        names = self.sh[self.symtab["link"]]["off"]
++        for i in range(self.symtab["size"] // 16):
++            nm, val, size, _, _, shndx = struct.unpack_from(
++                ">IIIBBH", self.d, self.symtab["off"] + 16 * i)
++            self.syms.setdefault(self.cstr(names + nm), (i, val, size, shndx))
++
++    def cstr(self, off):
++        return bytes(self.d[off:self.d.index(0, off)]).decode()
++
++    def section(self, name):
++        return next(s for s in self.sh if s["name"] == name)
++
++    def sym_data(self, name):
++        _, val, size, shndx = self.syms[name]
++        return self.sh[shndx]["off"] + val, size
++
++
++def win_data(path):
++    import pefile
++    pe = pefile.PE(path, fast_load=True)
++    base = pe.OPTIONAL_HEADER.ImageBase
++
++    def at(va, n):
++        off = pe.get_offset_from_rva(va - base)
++        return pe.__data__[off:off + n]
++    for va, want in WIN_CHECKS:
++        if at(va, len(want)) != want:
++            sys.exit(f"{path}: not bcmwl63.sys 7.35.351.0 (no {want.hex()} at {va:#x})")
++
++    def inits(va):
++        out = []
++        while True:
++            a, s, v = struct.unpack("<HHI", at(va + 8 * len(out), 8))
++            out.append((a, s, v))
++            if a == 0xffff:
++                return b"".join(struct.pack(">HHI", *e) for e in out)
++    return at(*WIN_UCODE), inits(WIN_INITVALS), inits(WIN_BSINITVALS)
++
++
++def main():
++    if len(sys.argv) != 4:
++        sys.exit(__doc__)
++    elf = Elf32BE(open(sys.argv[1], "rb").read())
++    ucode, initvals, bsinitvals = win_data(sys.argv[2])
++    text = elf.section(".text")["off"]
++
++    for off, old, new in TEXT:
++        if struct.unpack_from(">I", elf.d, text + off)[0] != old:
++            sys.exit(f".text+{off:#x}: not {old:#010x}")
++        struct.pack_into(">I", elf.d, text + off, new)
++
++    rel = elf.section(".rel.text")
++    done = 0
++    for i in range(rel["size"] // 8):
++        r_off, r_info = struct.unpack_from(">II", elf.d, rel["off"] + 8 * i)
++        if not RETARGET_RANGE[0] <= r_off < RETARGET_RANGE[1]:
++            continue
++        sym = next((n for n, v in elf.syms.items() if v[0] == r_info >> 8), None)
++        if sym in RETARGET:
++            r_info = elf.syms[RETARGET[sym]][0] << 8 | (r_info & 0xff)
++            struct.pack_into(">II", elf.d, rel["off"] + 8 * i, r_off, r_info)
++            done += 1
++    if done != 4:
++        sys.exit(f"{done} relocations of the rev 24 LCN branch, not 4")
++
++    for name, blob in (("d11ucode24_mimo", ucode), ("d11lcn0initvals24", initvals),
++                       ("d11lcn0bsinitvals24", bsinitvals)):
++        off, size = elf.sym_data(name)
++        if len(blob) > size:
++            sys.exit(f"{name}: {len(blob)} bytes in {size}")
++        elf.d[off:off + size] = blob + bytes(size - len(blob))
++    off, _ = elf.sym_data("d11ucode24_mimosz")
++    struct.pack_into(">I", elf.d, off, len(ucode))
++
++    open(sys.argv[3], "wb").write(elf.d)
++
++
++if __name__ == "__main__":
++    main()
+-- 
+2.43.0
+

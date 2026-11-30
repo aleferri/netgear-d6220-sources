@@ -1,0 +1,214 @@
+From de0680ec4e88dd0ebd76fe1ec87ebee7379ad199 Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 19:11:59 +0000
+Subject: [PATCH 09/10] malta: wl-stubs, the BCM963xx symbols the D6220's wl
+ imports
+
+The 21 symbols of the board's parameters and driver, wlemf, wfd and
+bcm_enet that the Malta kernel does not export, each answering as when
+the feature is absent:
+
+- BpGetBoardId: no id, so no /etc/wlan SROM map under one
+- kerSysGetWlanFeature: 0, since bit 0 makes wl's probe skip the device
+- kerSysGetWlanSromParams: a count of 0, no parameters from flash
+- kerSysGetMacAddress: a locally administered address, asked for only
+  when the SROM has none
+- emfc_init and igsc_init: no instance, so WMF stays off
+- wfd_bind: -1, wl's own forwarding path
+
+  malta/make.sh BUILD M=$PWD/malta/wl-stubs modules
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ malta/wl-stubs/.gitignore |   7 ++
+ malta/wl-stubs/Kbuild     |   1 +
+ malta/wl-stubs/wl-stubs.c | 155 ++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 163 insertions(+)
+ create mode 100644 malta/wl-stubs/.gitignore
+ create mode 100644 malta/wl-stubs/Kbuild
+ create mode 100644 malta/wl-stubs/wl-stubs.c
+
+diff --git a/malta/wl-stubs/.gitignore b/malta/wl-stubs/.gitignore
+new file mode 100644
+index 00000000..3a6b6da8
+--- /dev/null
++++ b/malta/wl-stubs/.gitignore
+@@ -0,0 +1,7 @@
++*.ko
++*.o
++*.mod.c
++.*.cmd
++modules.order
++Module.symvers
++.tmp_versions/
+diff --git a/malta/wl-stubs/Kbuild b/malta/wl-stubs/Kbuild
+new file mode 100644
+index 00000000..5912fe3c
+--- /dev/null
++++ b/malta/wl-stubs/Kbuild
+@@ -0,0 +1 @@
++obj-m := wl-stubs.o
+diff --git a/malta/wl-stubs/wl-stubs.c b/malta/wl-stubs/wl-stubs.c
+new file mode 100644
+index 00000000..33994c0b
+--- /dev/null
++++ b/malta/wl-stubs/wl-stubs.c
+@@ -0,0 +1,155 @@
++/*
++ * The BCM963xx platform's symbols the D6220's wl.ko imports and the Malta
++ * kernel does not have: the board's parameters and driver, the EMF and IGS
++ * modules (wlemf), the WLAN forwarding driver (wfd) and the Ethernet
++ * switch's counters (bcm_enet). Each answers as the platform does when the
++ * feature is absent, so that wl takes its path without it.
++ */
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/string.h>
++
++#define BP_BOARD_ID_NOT_SET	3
++#define BP_VALUE_NOT_DEFINED	2
++
++/* No board id: no /etc/wlan SROM map is looked for under one */
++int BpGetBoardId(char *board_id)
++{
++	board_id[0] = '\0';
++	return BP_BOARD_ID_NOT_SET;
++}
++EXPORT_SYMBOL(BpGetBoardId);
++
++int BpGetWirelessFlags(unsigned short *flags)
++{
++	return BP_VALUE_NOT_DEFINED;
++}
++EXPORT_SYMBOL(BpGetWirelessFlags);
++
++int BpUpdateWirelessSromMap(unsigned short chip_id, unsigned short *base,
++			    int words)
++{
++	return BP_VALUE_NOT_DEFINED;
++}
++EXPORT_SYMBOL(BpUpdateWirelessSromMap);
++
++/*
++ * wl asks for it only when the SROM's MAC address is unset: a locally
++ * administered one, by the board's id for it
++ */
++int kerSysGetMacAddress(unsigned char *addr, unsigned long id)
++{
++	static const unsigned char base[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x00 };
++
++	memcpy(addr, base, sizeof(base));
++	addr[4] = id >> 8;
++	addr[5] = id;
++	return 0;
++}
++EXPORT_SYMBOL(kerSysGetMacAddress);
++
++/* Bit 0 set would make wl's probe skip the device */
++unsigned char kerSysGetWlanFeature(void)
++{
++	return 0;
++}
++EXPORT_SYMBOL(kerSysGetWlanFeature);
++
++/* No parameters from the board's flash: wl reads a count of 0 first */
++int kerSysGetWlanSromParams(unsigned char *params, unsigned short len)
++{
++	memset(params, 0, len);
++	return 0;
++}
++EXPORT_SYMBOL(kerSysGetWlanSromParams);
++
++void kerSysRegisterDyingGaspHandler(char *devname, void *cbfn, void *context)
++{
++}
++EXPORT_SYMBOL(kerSysRegisterDyingGaspHandler);
++
++void kerSysDeregisterDyingGaspHandler(char *devname)
++{
++}
++EXPORT_SYMBOL(kerSysDeregisterDyingGaspHandler);
++
++/* No EMF or IGS instance: wl's WMF stays off, the others are not reached */
++void *emfc_init(void *inst_id, void *emfi, void *osh, void *wrapper)
++{
++	return NULL;
++}
++EXPORT_SYMBOL(emfc_init);
++
++void emfc_exit(void *emfc)
++{
++}
++EXPORT_SYMBOL(emfc_exit);
++
++unsigned int emfc_input(void *emfc, void *sdu, void *ifp, void *iph,
++			int rt_port)
++{
++	return 0;
++}
++EXPORT_SYMBOL(emfc_input);
++
++unsigned int emfc_ipv6_input(void *emfc, void *sdu, void *ifp, void *iph,
++			     int rt_port)
++{
++	return 0;
++}
++EXPORT_SYMBOL(emfc_ipv6_input);
++
++int emfc_cfg_request_process(void *emfc, void *cfg)
++{
++	return -1;
++}
++EXPORT_SYMBOL(emfc_cfg_request_process);
++
++void *igsc_init(void *inst_id, void *osh, void *wrapper)
++{
++	return NULL;
++}
++EXPORT_SYMBOL(igsc_init);
++
++void igsc_exit(void *igsc)
++{
++}
++EXPORT_SYMBOL(igsc_exit);
++
++int igsc_interface_rtport_del(void *igsc, void *ifp)
++{
++	return 0;
++}
++EXPORT_SYMBOL(igsc_interface_rtport_del);
++
++int igsc_sdb_interface_del(void *igsc, void *ifp)
++{
++	return 0;
++}
++EXPORT_SYMBOL(igsc_sdb_interface_del);
++
++unsigned char wmf_ipv6_enabled;
++EXPORT_SYMBOL(wmf_ipv6_enabled);
++
++/* -1, no forwarding driver: wl keeps its own path */
++int wfd_bind(void *dev, int a, int b, void *handler, void *c, void *d,
++	     void *e)
++{
++	return -1;
++}
++EXPORT_SYMBOL(wfd_bind);
++
++void wfd_unbind(int idx)
++{
++}
++EXPORT_SYMBOL(wfd_unbind);
++
++void ethsw_get_txrx_imp_port_pkts(unsigned int *tx, unsigned int *rx)
++{
++	*tx = 0;
++	*rx = 0;
++}
++EXPORT_SYMBOL(ethsw_get_txrx_imp_port_pkts);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("BCM963xx platform symbols for the D6220's wl on Malta");
+-- 
+2.43.0
+

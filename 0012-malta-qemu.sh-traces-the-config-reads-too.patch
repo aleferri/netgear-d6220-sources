@@ -1,0 +1,40 @@
+From 4242c015de881fd183c41d93eda3f22e8d2d1996 Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 21:01:49 +0000
+Subject: [PATCH] malta: qemu.sh traces the config reads too
+
+wl's si_attach decides the bus from a config read: what it got is in the
+trace then.
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ malta/qemu.sh | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/malta/qemu.sh b/malta/qemu.sh
+index 3ec6c625..5a789a1d 100755
+--- a/malta/qemu.sh
++++ b/malta/qemu.sh
+@@ -1,8 +1,9 @@
+ #!/bin/sh
+ # QEMU's Malta with this kernel and an initramfs; with a PCI address, that
+ # device passed through with VFIO (bound to vfio-pci, IOMMU on) and every
+-# BAR0 access of it and config write to it logged with a timestamp, the
+-# qemu-vfio format of b43-next-trace-tools' mmio2ops:
++# BAR0 access of it and config access to it logged with a timestamp, the
++# qemu-vfio format of b43-next-trace-tools' mmio2ops (which reads the
++# config writes):
+ #   malta/qemu.sh VMLINUX INITRAMFS [PCI_ADDR TRACE_LOG]
+ set -e
+ VMLINUX=$1 INITRAMFS=$2 PCI=$3 LOG=$4
+@@ -12,6 +13,6 @@ if [ -n "$PCI" ]; then
+ 	set -- "$@" -device vfio-pci,host="$PCI",x-no-mmap=on \
+ 		-msg timestamp=on -D "$LOG" \
+ 		-trace enable=vfio_region_read -trace enable=vfio_region_write \
+-		-trace enable=vfio_pci_write_config
++		-trace enable=vfio_pci_read_config -trace enable=vfio_pci_write_config
+ fi
+ exec qemu-system-mips "$@"
+-- 
+2.43.0
+

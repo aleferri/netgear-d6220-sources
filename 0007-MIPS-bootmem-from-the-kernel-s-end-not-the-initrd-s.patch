@@ -1,0 +1,38 @@
+From 7375ee85547782f4c0fb5a474ed2fc49c4466417 Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 19:02:11 +0000
+Subject: [PATCH 7/8] MIPS: bootmem from the kernel's end, not the initrd's
+
+With the initrd at the top of RAM, where QEMU's Malta loads it, every page
+below it was left out of bootmem and the node's mem_map allocation failed.
+finalize_initrd() reserves the initrd's pages already.
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ arch/mips/kernel/setup.c | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/arch/mips/kernel/setup.c b/arch/mips/kernel/setup.c
+index c541ac97..c2697ce7 100644
+--- a/arch/mips/kernel/setup.c
++++ b/arch/mips/kernel/setup.c
+@@ -273,11 +273,12 @@ static void __init bootmem_init(void)
+ 
+ 	/*
+ 	 * Init any data related to initrd. It's a nop if INITRD is
+-	 * not selected. Once that done we can determine the low bound
+-	 * of usable memory.
++	 * not selected. The bootmem allocator starts at the end of the
++	 * kernel: finalize_initrd() reserves the initrd's pages, wherever
++	 * the loader put it.
+ 	 */
+-	reserved_end = max(init_initrd(),
+-			   (unsigned long) PFN_UP(__pa_symbol(&_end)));
++	init_initrd();
++	reserved_end = (unsigned long) PFN_UP(__pa_symbol(&_end));
+ 
+ 	/*
+ 	 * max_low_pfn is not a number of pages. The number of pages
+-- 
+2.43.0
+

@@ -1,0 +1,45 @@
+From cf7bf8f1c44a352d3573e2b7f6fe72b50a821151 Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 18:44:31 +0000
+Subject: [PATCH 5/6] MIPS: Malta: allocDspModBuffers
+
+start_kernel() calls it whenever BCM_KF_DSP, which has no prompt, is set;
+Malta has no DSP module to allocate boot memory for.
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ arch/mips/mti-malta/Makefile    | 1 +
+ arch/mips/mti-malta/malta-bcm.c | 9 +++++++++
+ 2 files changed, 10 insertions(+)
+ create mode 100644 arch/mips/mti-malta/malta-bcm.c
+
+diff --git a/arch/mips/mti-malta/Makefile b/arch/mips/mti-malta/Makefile
+index 6079ef33..02b1e0d2 100644
+--- a/arch/mips/mti-malta/Makefile
++++ b/arch/mips/mti-malta/Makefile
+@@ -12,6 +12,7 @@ obj-y				:= malta-amon.o malta-cmdline.o \
+ 
+ obj-$(CONFIG_EARLY_PRINTK)	+= malta-console.o
+ obj-$(CONFIG_PCI)		+= malta-pci.o
++obj-$(CONFIG_BCM_KF_DSP)	+= malta-bcm.o
+ 
+ # FIXME FIXME FIXME
+ obj-$(CONFIG_MIPS_MT_SMTC)	+= malta-smtc.o
+diff --git a/arch/mips/mti-malta/malta-bcm.c b/arch/mips/mti-malta/malta-bcm.c
+new file mode 100644
+index 00000000..8521d9ee
+--- /dev/null
++++ b/arch/mips/mti-malta/malta-bcm.c
+@@ -0,0 +1,9 @@
++/*
++ * What the Broadcom kernel's common code calls of the BCM963xx board's setup,
++ * for Malta: no DSP module to allocate boot memory for.
++ */
++#include <linux/init.h>
++
++void __init allocDspModBuffers(void)
++{
++}
+-- 
+2.43.0
+

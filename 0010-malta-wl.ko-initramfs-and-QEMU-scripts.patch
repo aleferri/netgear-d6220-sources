@@ -1,0 +1,101 @@
+From 34e3ceec067bcdd329a1d5d7f6556183d5e06a6b Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 19:11:59 +0000
+Subject: [PATCH 10/10] malta: wl.ko, initramfs and QEMU scripts
+
+- wl-ko.sh: the D6220's wl.ko with the vermagic's MIPS32_R1 as MIPS32_R2
+- initramfs.sh: busybox, wlctl and their libraries from the firmware's
+  filesystem.tgz, the two modules, an /init that loads them
+- qemu.sh: Malta with them, and with a PCI address the device through
+  VFIO with x-no-mmap=on and its BAR0 accesses and config writes traced
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ malta/initramfs.sh | 29 +++++++++++++++++++++++++++++
+ malta/qemu.sh      | 17 +++++++++++++++++
+ malta/wl-ko.sh     | 13 +++++++++++++
+ 3 files changed, 59 insertions(+)
+ create mode 100755 malta/initramfs.sh
+ create mode 100755 malta/qemu.sh
+ create mode 100755 malta/wl-ko.sh
+
+diff --git a/malta/initramfs.sh b/malta/initramfs.sh
+new file mode 100755
+index 00000000..57735d6e
+--- /dev/null
++++ b/malta/initramfs.sh
+@@ -0,0 +1,29 @@
++#!/bin/sh
++# An initramfs with the D6220's userland for wl on Malta: busybox, wlctl
++# and their libraries from the firmware's filesystem.tgz (in the GPL tree's
++# targets/D6220), wl-stubs.ko and the modified wl.ko; /init loads the two
++# modules and leaves a shell on the console.
++#   malta/initramfs.sh FILESYSTEM_TGZ WL_STUBS_KO WL_KO OUT_CPIO_GZ
++set -e
++FS=$1 STUBS=$2 WL=$3 OUT=$(realpath "$4")
++R=$(mktemp -d)
++trap 'rm -rf "$R"' EXIT
++tar -xzf "$FS" -C "$R" ./bin/busybox ./bin/wlctl ./lib
++mkdir -p "$R/proc" "$R/sys" "$R/dev" "$R/tmp" "$R/lib/modules"
++for a in sh mount insmod rmmod lsmod dmesg cat ls ifconfig sleep; do
++	ln -sf busybox "$R/bin/$a"
++done
++ln -sf wlctl "$R/bin/wl"
++cp "$STUBS" "$R/lib/modules/wl-stubs.ko"
++cp "$WL" "$R/lib/modules/wl.ko"
++cat > "$R/init" <<'INIT'
++#!/bin/sh
++mount -t proc proc /proc
++mount -t sysfs sys /sys
++mount -t devtmpfs dev /dev 2>/dev/null
++insmod /lib/modules/wl-stubs.ko
++insmod /lib/modules/wl.ko
++exec sh
++INIT
++chmod +x "$R/init"
++(cd "$R" && find . | cpio -o -H newc 2>/dev/null) | gzip > "$OUT"
+diff --git a/malta/qemu.sh b/malta/qemu.sh
+new file mode 100755
+index 00000000..3ec6c625
+--- /dev/null
++++ b/malta/qemu.sh
+@@ -0,0 +1,17 @@
++#!/bin/sh
++# QEMU's Malta with this kernel and an initramfs; with a PCI address, that
++# device passed through with VFIO (bound to vfio-pci, IOMMU on) and every
++# BAR0 access of it and config write to it logged with a timestamp, the
++# qemu-vfio format of b43-next-trace-tools' mmio2ops:
++#   malta/qemu.sh VMLINUX INITRAMFS [PCI_ADDR TRACE_LOG]
++set -e
++VMLINUX=$1 INITRAMFS=$2 PCI=$3 LOG=$4
++set -- -M malta -cpu 34Kf -m 256 -nographic \
++	-kernel "$VMLINUX" -initrd "$INITRAMFS" -append "console=ttyS0 rdinit=/init"
++if [ -n "$PCI" ]; then
++	set -- "$@" -device vfio-pci,host="$PCI",x-no-mmap=on \
++		-msg timestamp=on -D "$LOG" \
++		-trace enable=vfio_region_read -trace enable=vfio_region_write \
++		-trace enable=vfio_pci_write_config
++fi
++exec qemu-system-mips "$@"
+diff --git a/malta/wl-ko.sh b/malta/wl-ko.sh
+new file mode 100755
+index 00000000..f47d1cb9
+--- /dev/null
++++ b/malta/wl-ko.sh
+@@ -0,0 +1,13 @@
++#!/bin/sh
++# The D6220's wl.ko for this kernel: its vermagic's MIPS32_R1 becomes
++# MIPS32_R2, the Malta kernel's CPU, in place; nothing else changes.
++#   malta/wl-ko.sh WL_KO OUT_KO
++set -e
++python3 - "$1" "$2" <<'PY'
++import sys
++d = open(sys.argv[1], "rb").read()
++r1 = b"vermagic=3.4.11-rt19 SMP preempt mod_unload MIPS32_R1 32BIT "
++if d.count(r1) != 1:
++    sys.exit("%s: no vermagic %r" % (sys.argv[1], r1.decode()))
++open(sys.argv[2], "wb").write(d.replace(r1, r1.replace(b"MIPS32_R1", b"MIPS32_R2")))
++PY
+-- 
+2.43.0
+

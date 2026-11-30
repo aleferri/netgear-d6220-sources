@@ -1,0 +1,139 @@
+From 781fcc5a3f7baf9e7767752e1ac84142a6228cc4 Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 23:07:03 +0000
+Subject: [PATCH] malta: router.sh, the emulated D6220 as a 40 MHz AP in one
+ command
+
+From the host, as root: checks the card's IOMMU group is its own, binds
+it to vfio-pci if needed, builds the initramfs with an rc.wl that brings
+the AP up (country, bw_cap, chanspec, SSID from the environment) and runs
+QEMU, the vfio trace and the console in timestamped logs.
+
+initramfs.sh takes the rc.wl as an optional fifth argument; /init runs it
+after loading the modules.
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ malta/initramfs.sh | 16 ++++++++---
+ malta/router.sh    | 67 ++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 79 insertions(+), 4 deletions(-)
+ create mode 100755 malta/router.sh
+
+diff --git a/malta/initramfs.sh b/malta/initramfs.sh
+index 3392770e..077c1d55 100755
+--- a/malta/initramfs.sh
++++ b/malta/initramfs.sh
+@@ -2,11 +2,12 @@
+ # An initramfs with the D6220's userland for wl on Malta: busybox, wlctl
+ # and their libraries from the firmware's filesystem.tgz (in the GPL tree's
+ # targets/D6220), with /usr/bin/taskset, which wl's attach runs to bind its
+-# kthread; wl-stubs.ko and the modified wl.ko. /init loads the two modules
+-# and leaves a shell on the console.
+-#   malta/initramfs.sh FILESYSTEM_TGZ WL_STUBS_KO WL_KO OUT_CPIO_GZ
++# kthread; wl-stubs.ko and the modified wl.ko. /init loads the two modules,
++# runs RC_WL with sh (empty if not given: the firmware's busybox has no
++# test), and leaves a shell on the console.
++#   malta/initramfs.sh FILESYSTEM_TGZ WL_STUBS_KO WL_KO OUT_CPIO_GZ [RC_WL]
+ set -e
+-FS=$1 STUBS=$2 WL=$3 OUT=$(realpath "$4")
++FS=$1 STUBS=$2 WL=$3 OUT=$(realpath "$4") RC=$5
+ R=$(mktemp -d)
+ trap 'rm -rf "$R"' EXIT
+ tar -xzf "$FS" -C "$R" ./bin/busybox ./bin/wlctl ./lib ./usr/bin/taskset
+@@ -17,6 +18,12 @@ done
+ ln -sf wlctl "$R/bin/wl"
+ cp "$STUBS" "$R/lib/modules/wl-stubs.ko"
+ cp "$WL" "$R/lib/modules/wl.ko"
++mkdir -p "$R/etc"
++if [ -n "$RC" ]; then
++	cp "$RC" "$R/etc/rc.wl"
++else
++	: > "$R/etc/rc.wl"
++fi
+ cat > "$R/init" <<'INIT'
+ #!/bin/sh
+ mount -t proc proc /proc
+@@ -24,6 +31,7 @@ mount -t sysfs sys /sys
+ mount -t devtmpfs dev /dev 2>/dev/null
+ insmod /lib/modules/wl-stubs.ko
+ insmod /lib/modules/wl.ko
++sh /etc/rc.wl
+ exec sh
+ INIT
+ chmod +x "$R/init"
+diff --git a/malta/router.sh b/malta/router.sh
+new file mode 100755
+index 00000000..10ac5ef9
+--- /dev/null
++++ b/malta/router.sh
+@@ -0,0 +1,67 @@
++#!/bin/sh
++# The D6220's wl on Malta driving the BCM43142 as an access point, from the
++# host, as root: the card to vfio-pci if it is not there, an initramfs
++# whose rc.wl brings the AP up, and QEMU with the card's BAR0 and config
++# accesses in vfio-DATE.log and the console in console-DATE.log.
++#   malta/router.sh
++# The environment gives the pieces and the AP:
++#   FS        the GPL release's targets/D6220/filesystem.tgz (required)
++#   WL        wl.ko from wl-rev33.py and wl-ko.sh (required)
++#   QEMU_DIR  the build directory of the QEMU with the big-endian BAR patch
++#             (required)
++#   VMLINUX   default vmlinux next to malta/
++#   STUBS     default wl-stubs.ko next to malta/
++#   PCI       default 0000:03:00.0
++#   COUNTRY   default IT; CHANSPEC default 3l; SSID default test40
++#   OUT       where the logs go, default the current directory
++set -e
++HERE=$(cd "$(dirname "$0")/.." && pwd)
++: "${FS:?the D6220 filesystem.tgz}" "${WL:?the patched wl.ko}" "${QEMU_DIR:?the patched QEMU's build directory}"
++VMLINUX=${VMLINUX:-$HERE/vmlinux}
++STUBS=${STUBS:-$HERE/wl-stubs.ko}
++PCI=${PCI:-0000:03:00.0}
++COUNTRY=${COUNTRY:-IT} CHANSPEC=${CHANSPEC:-3l} SSID=${SSID:-test40}
++OUT=$(realpath "${OUT:-.}")
++DEV=/sys/bus/pci/devices/$PCI
++
++fail() {
++	echo "router.sh: $*" >&2
++	exit 1
++}
++
++[ "$(id -u)" = 0 ] || fail "run it as root"
++[ -x "$QEMU_DIR/qemu-system-mips" ] || fail "no qemu-system-mips in $QEMU_DIR"
++[ -e "$DEV" ] || fail "no PCI device $PCI"
++[ -e "$DEV/iommu_group" ] || fail "$PCI has no IOMMU group: IOMMU off"
++for d in "$DEV"/iommu_group/devices/*; do
++	[ "${d##*/}" = "$PCI" ] ||
++		fail "${d##*/} shares $PCI's IOMMU group: boot with pcie_acs_override=downstream,multifunction"
++done
++
++modprobe vfio-pci
++if [ "$(basename "$(readlink "$DEV/driver" 2>/dev/null)")" != vfio-pci ]; then
++	echo vfio-pci > "$DEV/driver_override"
++	[ -e "$DEV/driver" ] && echo "$PCI" > "$DEV/driver/unbind"
++	echo "$PCI" > /sys/bus/pci/drivers_probe
++	[ "$(basename "$(readlink "$DEV/driver")")" = vfio-pci ] || fail "$PCI not bound to vfio-pci"
++fi
++
++TMP=$(mktemp -d)
++trap 'rm -rf "$TMP"' EXIT
++cat > "$TMP/rc.wl" <<RC
++wl down
++wl country $COUNTRY
++wl ap 1
++wl obss_coex 0
++wl bw_cap 2g 3
++wl chanspec $CHANSPEC
++wl ssid $SSID
++wl up
++wl revinfo
++wl status
++RC
++"$HERE/malta/initramfs.sh" "$FS" "$STUBS" "$WL" "$TMP/initramfs.gz" "$TMP/rc.wl"
++
++STAMP=$(date +%Y%m%d-%H%M%S)
++PATH=$QEMU_DIR:$PATH "$HERE/malta/qemu.sh" "$VMLINUX" "$TMP/initramfs.gz" \
++	"$PCI" "$OUT/vfio-$STAMP.log" 2>&1 | tee "$OUT/console-$STAMP.log"
+-- 
+2.43.0
+

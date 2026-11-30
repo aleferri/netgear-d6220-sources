@@ -1,0 +1,40 @@
+From 4b16fd5830d46d68874793159fa68e9663df436f Mon Sep 17 00:00:00 2001
+From: Alessio Ferri <alessio.ferri.3012@gmail.com>
+Date: Mon, 30 Nov 2026 20:51:22 +0000
+Subject: [PATCH] malta: initramfs with /usr/bin/taskset
+
+wl's attach binds its kthread by running /usr/bin/taskset through
+call_usermodehelper (wl0 on CPU 0, wl1 on CPU 1 with brcm_smp); without
+it the attach fails, and wl_free() on its error path oopses.
+
+Assisted-by: Claude:claude-opus-5-5
+---
+ malta/initramfs.sh | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/malta/initramfs.sh b/malta/initramfs.sh
+index 57735d6e..3392770e 100755
+--- a/malta/initramfs.sh
++++ b/malta/initramfs.sh
+@@ -1,14 +1,15 @@
+ #!/bin/sh
+ # An initramfs with the D6220's userland for wl on Malta: busybox, wlctl
+ # and their libraries from the firmware's filesystem.tgz (in the GPL tree's
+-# targets/D6220), wl-stubs.ko and the modified wl.ko; /init loads the two
+-# modules and leaves a shell on the console.
++# targets/D6220), with /usr/bin/taskset, which wl's attach runs to bind its
++# kthread; wl-stubs.ko and the modified wl.ko. /init loads the two modules
++# and leaves a shell on the console.
+ #   malta/initramfs.sh FILESYSTEM_TGZ WL_STUBS_KO WL_KO OUT_CPIO_GZ
+ set -e
+ FS=$1 STUBS=$2 WL=$3 OUT=$(realpath "$4")
+ R=$(mktemp -d)
+ trap 'rm -rf "$R"' EXIT
+-tar -xzf "$FS" -C "$R" ./bin/busybox ./bin/wlctl ./lib
++tar -xzf "$FS" -C "$R" ./bin/busybox ./bin/wlctl ./lib ./usr/bin/taskset
+ mkdir -p "$R/proc" "$R/sys" "$R/dev" "$R/tmp" "$R/lib/modules"
+ for a in sh mount insmod rmmod lsmod dmesg cat ls ifconfig sleep; do
+ 	ln -sf busybox "$R/bin/$a"
+-- 
+2.43.0
+

@@ -1,0 +1,55 @@
+========================================
+ D6400 Build Instructions
+
+ Version: 1.0
+ Date   : May 06 2016
+======================================== 
+
+Note: 
+      1. This package has been built successfully on Fedora Core 6.
+         Compiling this package on platforms other than Fedora Core 6
+         may have unexpected results.
+
+===================
+ Install toolchain
+===================
+
+1. Download the toolchain "crosstools-gcc-4.6-linux-3.4-uclibc-0.9.32-binutils-2.21.Rel1.2-full.tar.bz2".
+2. Follow the install guide to  install the toolchain.
+   *** NOTE: it will need root privilege to install the toolchain ***
+
+3. After successful installation, the toolchain will be located in /opt/toolchains
+
+===================
+ Build code
+===================
+
+1. Put the file "D6220_GPL_Src.tar" into a directory of your choice.
+   Unzip and untar it with the following command:
+        
+        tar xvf D6220_GPL_Src.tar
+
+2. Let's call your D6220 root dir
+
+      D6220DIR=${your_path}/D6220_GPL_Src
+
+   In ${D6220DIR}/hostTools/fakeroot/fakeroot, replace the following lines:
+
+      PREFIX=/home/...
+      BINDIR=/home/...
+      PATHS=/home/...
+
+   with
+
+      D6220DIR=${your_path}/D6220_GPL_Src
+      PREFIX=${D6400DIR}/hostTools/fakeroot
+      BINDIR=${D6400DIR}/hostTools/fakeroot
+      PATHS=${D6400DIR}/hostTools/fakeroot/.libs:/lib:/usr/lib
+
+3. Run the following commands to build image
+
+        cd D6220_GPL_Src
+        make PROFILE=D6220
+
+4. The final firmware is located in image. The filename is *.chk
+
